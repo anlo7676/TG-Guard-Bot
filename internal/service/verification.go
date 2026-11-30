@@ -89,22 +89,9 @@ func (s *Service) Join(ctx context.Context, chat domain.Chat, u domain.User) err
 			return e
 		}
 		v = store.Verification{Token: token, ChatID: chat.ID, UserID: u.ID, Type: settings.VerificationType, Status: "pending", FailAction: settings.VerificationFailAction, ExpiresAt: time.Now().UTC().Add(time.Duration(settings.VerificationTimeout) * time.Second)}
-		answer := "human"
-		v.Question = i18n.Text(settings.Language, "human_question")
-		if v.Type == "math" {
-			a, e := rand.Int(rand.Reader, big.NewInt(19))
-			if e != nil {
-				return e
-			}
-			b, e := rand.Int(rand.Reader, big.NewInt(19))
-			if e != nil {
-				return e
-			}
-			x, y := a.Int64()+1, b.Int64()+1
-			v.Question = fmt.Sprintf("%d + %d = ?", x, y)
-			answer = strconv.FormatInt(x+y, 10)
+		if e = prepareVerification(&v, settings.Language); e != nil {
+			return e
 		}
-		v.AnswerHash = store.HashAnswer(token, answer)
 		if e = s.Store.CreateVerification(ctx, v); e != nil {
 			return e
 		}
@@ -127,6 +114,33 @@ func (s *Service) Join(ctx context.Context, chat domain.Chat, u domain.User) err
 		}
 	}
 	return s.State.Put(ctx, "verify:"+v.Token, v, time.Until(v.ExpiresAt)+time.Minute)
+}
+
+func prepareVerification(v *store.Verification, language string) error {
+	var answer string
+	switch v.Type {
+	case "math":
+		a, err := rand.Int(rand.Reader, big.NewInt(19))
+		if err != nil {
+			return err
+		}
+		b, err := rand.Int(rand.Reader, big.NewInt(19))
+		if err != nil {
+			return err
+		}
+		x, y := a.Int64()+1, b.Int64()+1
+		v.Question = fmt.Sprintf("%d + %d = ?", x, y)
+		answer = strconv.FormatInt(x+y, 10)
+	case "button":
+		v.Question = i18n.Text(language, "human_question")
+		answer = "human"
+	case "channel":
+		answer = "joined"
+	default:
+		return fmt.Errorf("unknown verification type %q", v.Type)
+	}
+	v.AnswerHash = store.HashAnswer(v.Token, answer)
+	return nil
 }
 
 func (s *Service) StartVerification(ctx context.Context, m domain.Message, token string) error {
@@ -171,12 +185,10 @@ func (s *Service) StartVerification(ctx context.Context, m domain.Message, token
 	if e != nil {
 		return e
 	}
-	var markup any
-	if settings.VerificationChannelEnabled {
-		if e := s.channelVerificationPrompt(ctx, v.UserID, settings); e != nil {
-			return e
-		}
+	if v.Type == "channel" {
+		return s.channelVerificationPrompt(ctx, v.UserID, token, settings, "channel_question")
 	}
+	var markup any
 	if v.Type == "button" {
 		markup = map[string]any{"inline_keyboard": [][]map[string]string{{{"text": i18n.Text(settings.Language, "robot"), "callback_data": "v:" + token + ":robot"}, {"text": i18n.Text(settings.Language, "human"), "callback_data": "v:" + token + ":human"}, {"text": i18n.Text(settings.Language, "skip"), "callback_data": "v:" + token + ":skip"}}}}
 	} else {
@@ -238,18 +250,21 @@ func (s *Service) AnswerVerification(ctx context.Context, token string, user int
 	if v.Status == "completing" {
 		return s.finishVerification(ctx, v)
 	}
-	if v.Status == "pending" && time.Now().Before(v.ExpiresAt) {
+	if v.Type == "channel" && v.Status == "pending" && time.Now().Before(v.ExpiresAt) {
 		settings, err := s.Store.Settings(ctx, v.ChatID)
 		if err != nil {
 			return err
 		}
+		if answer != "joined" {
+			return s.channelVerificationPrompt(ctx, user, token, settings, "channel_question")
+		}
 		ok, err := s.verificationChannelMember(ctx, user, settings)
 		if err != nil {
 			slog.Warn("channel verification unavailable", "chat_id", v.ChatID, "error", err)
-			return s.text(ctx, user, "暂时无法检查频道成员状态，请稍后重试；若持续失败，请联系管理员检查机器人在频道中的管理权限。")
+			return s.Say(ctx, user, settings.Language, "channel_unavailable")
 		}
 		if !ok {
-			return s.channelVerificationPrompt(ctx, user, settings)
+			return s.channelVerificationPrompt(ctx, user, token, settings, "channel_not_joined")
 		}
 	}
 	v, e = s.Store.Answer(ctx, token, user, answer, events...)

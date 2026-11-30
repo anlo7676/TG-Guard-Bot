@@ -62,7 +62,7 @@ func TestChannelVerificationRequiresLiveMembershipAndBotAdmin(t *testing.T) {
 			defer srv.Close()
 			s := &Service{Bot: &telegram.Client{ID: 99, BaseURL: srv.URL, HTTP: srv.Client()}}
 			settings := domain.DefaultSettings()
-			settings.VerificationChannelEnabled = true
+			settings.VerificationType = "channel"
 			settings.VerificationChannelID = -1001
 			settings.VerificationChannelURL = "https://t.me/example"
 			ok, err := s.verificationChannelMember(context.Background(), 42, settings)
@@ -70,9 +70,6 @@ func TestChannelVerificationRequiresLiveMembershipAndBotAdmin(t *testing.T) {
 				t.Fatal(ok, err)
 			}
 		})
-	}
-	if ok, err := (&Service{}).verificationChannelMember(context.Background(), 42, domain.DefaultSettings()); !ok || err != nil {
-		t.Fatal("disabled channel contacted Telegram")
 	}
 }
 
@@ -85,13 +82,13 @@ func TestNonmemberCannotAnswerJoinOrSelfVerification(t *testing.T) {
 			cache := state.New(r.Addr(), "")
 			defer cache.R.Close()
 			for i := 0; i < 2; i++ {
-				mock.ExpectQuery("SELECT token,chat_id").WithArgs(token).WillReturnRows(sqlmock.NewRows([]string{"token", "chat_id", "user_id", "challenge_type", "question", "answer_hash", "status", "attempts", "fail_action", "expires_at", "prompt_id", "kick_started"}).AddRow(token, -100, 42, "button", "human?", store.HashAnswer(token, "human"), "pending", 0, "mute", time.Now().Add(time.Minute), 0, false))
+				mock.ExpectQuery("SELECT token,chat_id").WithArgs(token).WillReturnRows(sqlmock.NewRows([]string{"token", "chat_id", "user_id", "challenge_type", "question", "answer_hash", "status", "attempts", "fail_action", "expires_at", "prompt_id", "kick_started"}).AddRow(token, -100, 42, "channel", "", store.HashAnswer(token, "joined"), "pending", 0, "mute", time.Now().Add(time.Minute), 0, false))
 			}
 			if !strings.HasPrefix(token, "self_") {
 				mock.ExpectQuery("SELECT EXISTS").WillReturnRows(sqlmock.NewRows([]string{"busy"}).AddRow(false))
 			}
 			settings := domain.DefaultSettings()
-			settings.VerificationChannelEnabled = true
+			settings.VerificationType = "channel"
 			settings.VerificationChannelID = -1001
 			settings.VerificationChannelURL = "https://t.me/example"
 			raw, _ := json.Marshal(settings)
@@ -112,6 +109,18 @@ func TestNonmemberCannotAnswerJoinOrSelfVerification(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"status": status}})
 				case "/sendMessage":
+					var body struct {
+						Markup struct {
+							Rows [][]map[string]string `json:"inline_keyboard"`
+						} `json:"reply_markup"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Error(err)
+					}
+					rows := body.Markup.Rows
+					if len(rows) != 2 || len(rows[0]) != 1 || len(rows[1]) != 1 || rows[0][0]["url"] != settings.VerificationChannelURL || rows[1][0]["callback_data"] != "v:"+token+":joined" {
+						t.Errorf("unexpected channel verification buttons: %v", rows)
+					}
 					notices++
 					w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
 				default:
@@ -120,7 +129,7 @@ func TestNonmemberCannotAnswerJoinOrSelfVerification(t *testing.T) {
 			}))
 			defer srv.Close()
 			s := &Service{Store: &store.Store{DB: db}, State: cache, Bot: &telegram.Client{ID: 99, BaseURL: srv.URL, HTTP: srv.Client()}}
-			if err := s.AnswerVerification(context.Background(), token, 42, "human"); err != nil {
+			if err := s.AnswerVerification(context.Background(), token, 42, "joined"); err != nil {
 				t.Fatal(err)
 			}
 			if notices != 1 {

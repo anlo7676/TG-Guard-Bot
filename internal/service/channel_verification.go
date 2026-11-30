@@ -5,15 +5,13 @@ import (
 	"fmt"
 
 	"tgguard/internal/domain"
+	"tgguard/internal/i18n"
 )
 
 // Query Telegram directly: a cached membership must not grant verification.
 func (s *Service) verificationChannelMember(ctx context.Context, user int64, settings domain.Settings) (bool, error) {
-	if !settings.VerificationChannelEnabled {
-		return true, nil
-	}
-	if err := settings.Validate(); err != nil {
-		return false, err
+	if settings.VerificationChannelID == 0 || settings.VerificationChannelURL == "" {
+		return false, fmt.Errorf("channel verification target is missing")
 	}
 	var chat domain.Chat
 	if err := s.Bot.Call(ctx, "getChat", map[string]any{"chat_id": settings.VerificationChannelID}, &chat); err != nil {
@@ -33,7 +31,14 @@ func (s *Service) verificationChannelMember(ctx context.Context, user int64, set
 	return err == nil && member.Present(), err
 }
 
-func (s *Service) channelVerificationPrompt(ctx context.Context, user int64, settings domain.Settings) error {
-	_, err := s.Bot.Send(ctx, user, "请先加入指定频道，再回答验证题或点击「我是人类」。尚未加入或加入申请待审批时不会通过验证，也不会计为答错；验证时限保持不变。", map[string]any{"inline_keyboard": [][]map[string]string{{{"text": "加入频道", "url": settings.VerificationChannelURL}}}}, 0)
+func (s *Service) channelVerificationPrompt(ctx context.Context, user int64, token string, settings domain.Settings, messageKey string) error {
+	if settings.VerificationChannelID == 0 || settings.VerificationChannelURL == "" {
+		return s.Say(ctx, user, settings.Language, "channel_unavailable")
+	}
+	rows := [][]map[string]string{
+		{{"text": i18n.Text(settings.Language, "channel_join"), "url": settings.VerificationChannelURL}},
+		{{"text": i18n.Text(settings.Language, "channel_confirm"), "callback_data": "v:" + token + ":joined"}},
+	}
+	_, err := s.Bot.Send(ctx, user, i18n.Text(settings.Language, messageKey), map[string]any{"inline_keyboard": rows}, 0)
 	return err
 }

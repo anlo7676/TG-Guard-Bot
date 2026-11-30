@@ -7,7 +7,7 @@ func TestChannelVerificationSettings(t *testing.T) {
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	s.VerificationChannelEnabled = true
+	s.VerificationType = "channel"
 	if err := s.Validate(); err == nil {
 		t.Fatal("missing target accepted")
 	}

@@ -246,7 +246,7 @@ func setMenuField(v *domain.Settings, key, value string) error {
 			return fmt.Errorf("invalid menu value")
 		}
 	case "verification_type":
-		if value != "math" && value != "button" {
+		if value != "math" && value != "button" && value != "channel" {
 			return fmt.Errorf("invalid verification type")
 		}
 		value = strconv.Quote(value)

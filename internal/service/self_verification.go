@@ -2,12 +2,9 @@ package service
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
-	"math/big"
-	"strconv"
 	"strings"
 	"tgguard/internal/domain"
 	"tgguard/internal/state"
@@ -137,21 +134,10 @@ func (s *Service) StartSelfVerification(ctx context.Context, m domain.Message, c
 	if err != nil {
 		return err
 	}
-	v := store.Verification{Token: "self_" + token, ChatID: chat, UserID: m.From.ID, Type: settings.VerificationType, FailAction: "mute", ExpiresAt: time.Now().UTC().Add(time.Duration(settings.VerificationTimeout) * time.Second), Question: "请选择「我是人类」完成验证。"}
-	answer := "human"
-	if v.Type == "math" {
-		x, e := rand.Int(rand.Reader, big.NewInt(19))
-		if e != nil {
-			return e
-		}
-		y, e := rand.Int(rand.Reader, big.NewInt(19))
-		if e != nil {
-			return e
-		}
-		v.Question = fmt.Sprintf("%d + %d = ?", x.Int64()+1, y.Int64()+1)
-		answer = strconv.FormatInt(x.Int64()+y.Int64()+2, 10)
+	v := store.Verification{Token: "self_" + token, ChatID: chat, UserID: m.From.ID, Type: settings.VerificationType, FailAction: "mute", ExpiresAt: time.Now().UTC().Add(time.Duration(settings.VerificationTimeout) * time.Second)}
+	if err = prepareVerification(&v, settings.Language); err != nil {
+		return err
 	}
-	v.AnswerHash = store.HashAnswer(v.Token, answer)
 	if err = s.Store.User(ctx, *m.From); err != nil {
 		return err
 	}

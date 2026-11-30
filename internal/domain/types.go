@@ -115,45 +115,44 @@ func (u Update) Partition() int64 {
 }
 
 type Settings struct {
-	ProfileGuardEnabled        bool                   `json:"profile_guard_enabled"`
-	ProfileBlockedDomains      []string               `json:"profile_blocked_domains"`
-	ProfileAvatarMatch         bool                   `json:"profile_avatar_match"`
-	VerificationChannelEnabled bool                   `json:"verification_channel_enabled"`
-	VerificationChannelID      int64                  `json:"verification_channel_id"`
-	VerificationChannelURL     string                 `json:"verification_channel_url"`
-	WelcomeEnabled             bool                   `json:"welcome_enabled"`
-	WelcomeText                string                 `json:"welcome_text"`
-	AdRules                    []AdRule               `json:"ad_rules"`
-	VerificationEnabled        bool                   `json:"verification_enabled"`
-	VerificationTimeout        int                    `json:"verification_timeout"`
-	VerificationType           string                 `json:"verification_type"`
-	VerificationFailAction     string                 `json:"verification_fail_action"`
-	ModerationEnabled          bool                   `json:"moderation_enabled"`
-	AIEnabled                  bool                   `json:"ai_enabled"`
-	AIThreshold                int                    `json:"ai_threshold"`
-	DirectThreshold            int                    `json:"direct_threshold"`
-	AIWarnConfidence           float64                `json:"ai_warn_confidence"`
-	AIDeleteConfidence         float64                `json:"ai_delete_confidence"`
-	AIMuteConfidence           float64                `json:"ai_mute_confidence"`
-	SpamEnabled                bool                   `json:"spam_enabled"`
-	RateLimit                  int                    `json:"rate_limit"`
-	RateWindow                 int                    `json:"rate_window"`
-	DuplicateLimit             int                    `json:"duplicate_limit"`
-	KeywordEnabled             bool                   `json:"keyword_enabled"`
-	KeywordAll                 bool                   `json:"keyword_all"`
-	AutoDelete                 bool                   `json:"auto_delete"`
-	AutoWarn                   bool                   `json:"auto_warn"`
-	AutoMute                   bool                   `json:"auto_mute"`
-	AutoBan                    bool                   `json:"auto_ban"`
-	MuteSeconds                int                    `json:"mute_seconds"`
-	MuteAfter                  int                    `json:"mute_after"`
-	BanAfter                   int                    `json:"ban_after"`
-	NewMemberProtection        bool                   `json:"new_member_protection"`
-	AdminBypass                bool                   `json:"admin_bypass"`
-	ReviewAccess               string                 `json:"review_access"`
-	LogChannel                 int64                  `json:"log_channel"`
-	Language                   string                 `json:"language"`
-	Rules                      map[string]RuleSetting `json:"rules"`
+	ProfileGuardEnabled    bool                   `json:"profile_guard_enabled"`
+	ProfileBlockedDomains  []string               `json:"profile_blocked_domains"`
+	ProfileAvatarMatch     bool                   `json:"profile_avatar_match"`
+	VerificationChannelID  int64                  `json:"verification_channel_id"`
+	VerificationChannelURL string                 `json:"verification_channel_url"`
+	WelcomeEnabled         bool                   `json:"welcome_enabled"`
+	WelcomeText            string                 `json:"welcome_text"`
+	AdRules                []AdRule               `json:"ad_rules"`
+	VerificationEnabled    bool                   `json:"verification_enabled"`
+	VerificationTimeout    int                    `json:"verification_timeout"`
+	VerificationType       string                 `json:"verification_type"`
+	VerificationFailAction string                 `json:"verification_fail_action"`
+	ModerationEnabled      bool                   `json:"moderation_enabled"`
+	AIEnabled              bool                   `json:"ai_enabled"`
+	AIThreshold            int                    `json:"ai_threshold"`
+	DirectThreshold        int                    `json:"direct_threshold"`
+	AIWarnConfidence       float64                `json:"ai_warn_confidence"`
+	AIDeleteConfidence     float64                `json:"ai_delete_confidence"`
+	AIMuteConfidence       float64                `json:"ai_mute_confidence"`
+	SpamEnabled            bool                   `json:"spam_enabled"`
+	RateLimit              int                    `json:"rate_limit"`
+	RateWindow             int                    `json:"rate_window"`
+	DuplicateLimit         int                    `json:"duplicate_limit"`
+	KeywordEnabled         bool                   `json:"keyword_enabled"`
+	KeywordAll             bool                   `json:"keyword_all"`
+	AutoDelete             bool                   `json:"auto_delete"`
+	AutoWarn               bool                   `json:"auto_warn"`
+	AutoMute               bool                   `json:"auto_mute"`
+	AutoBan                bool                   `json:"auto_ban"`
+	MuteSeconds            int                    `json:"mute_seconds"`
+	MuteAfter              int                    `json:"mute_after"`
+	BanAfter               int                    `json:"ban_after"`
+	NewMemberProtection    bool                   `json:"new_member_protection"`
+	AdminBypass            bool                   `json:"admin_bypass"`
+	ReviewAccess           string                 `json:"review_access"`
+	LogChannel             int64                  `json:"log_channel"`
+	Language               string                 `json:"language"`
+	Rules                  map[string]RuleSetting `json:"rules"`
 }
 type RuleSetting struct {
 	Action  string `json:"action,omitempty"`
@@ -174,13 +173,13 @@ func (s Settings) Validate() error {
 	if s.VerificationChannelURL != "" && !channelLink.MatchString(s.VerificationChannelURL) {
 		return errors.New("频道链接须为 https://t.me/频道用户名 或 https://t.me/+邀请代码")
 	}
-	if s.VerificationChannelEnabled && (s.VerificationChannelID == 0 || s.VerificationChannelURL == "") {
+	if s.VerificationType == "channel" && (s.VerificationChannelID == 0 || s.VerificationChannelURL == "") {
 		return errors.New("开启频道验证前请先配置频道 ID 和加入链接")
 	}
 	if e := s.validateLocalSettings(); e != nil {
 		return e
 	}
-	if s.VerificationTimeout < 30 || s.VerificationTimeout > 3600 || (s.VerificationType != "math" && s.VerificationType != "button") || !one(s.VerificationFailAction, "kick", "ban", "mute") {
+	if s.VerificationTimeout < 30 || s.VerificationTimeout > 3600 || !one(s.VerificationType, "math", "button", "channel") || !one(s.VerificationFailAction, "kick", "ban", "mute") {
 		return errors.New("invalid verification settings")
 	}
 	if s.AIThreshold < 0 || s.DirectThreshold < s.AIThreshold || s.DirectThreshold > 100 || s.AIWarnConfidence < 0 || s.AIWarnConfidence > s.AIDeleteConfidence || s.AIDeleteConfidence > s.AIMuteConfidence || s.AIMuteConfidence > 1 {

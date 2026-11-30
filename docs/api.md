@@ -28,7 +28,7 @@
 
 数据库恢复是请求体规则的例外：`Content-Type: application/octet-stream`，上传原始 `.tggbackup` 文件（最大 32 MiB 加密负载及头部），额外要求 `X-Confirm-Restore: RESTORE`，会话方式仍需 CSRF。备份/恢复请求超时为 4 分钟。恢复后其他业务接口返回 503，重启应用后恢复。详见 [备份与恢复](backup-and-recovery.md)。
 
-群设置新增 `verification_channel_enabled`、`verification_channel_id`（负数数字 ID）及 `verification_channel_url`（公开频道或私有邀请的 `https://t.me/…` 链接）。先配置 ID、链接，再启用。要求机器人是目标频道管理员；验证答案提交时实时检查成员状态。未加入、待审批或 API 查询失败不会放行，也不增加答错次数。该条件适用于新人验证和自助解禁，关闭新人验证时不会额外拦截新成员；已有管理员、白名单等免验证逻辑保留。
+将 `verification_type` 设为 `channel` 即选择“加入频道”。请先配置或同时提交 `verification_channel_id`（负数数字 ID）和 `verification_channel_url`（公开频道或私有邀请的 `https://t.me/…` 链接），并将机器人设为频道管理员。新人验证和自助解禁使用同一种方式。成员点击“我已加入”时实时检查，未加入、待审批或查询失败均可在原时限内重试。升级时已开启旧频道开关的群及其待完成验证会切换为频道验证。
 
 验证记录的 `purpose` 为 `join`（新人入群验证）或 `self_unmute`（自助解禁）；`status` 是验证状态，`unmute_status` 是对应解禁操作的状态。只有实际解禁成功时才返回 `unmuted_at`；该时间是历史操作完成时间，不代表用户当前仍未被禁言。`username`、`display_name` 为已记录的用户信息，未记录时可能为空；`last_error`、`unmute_error` 分别表示验证流程和解禁操作的错误。成员详情中的验证记录返回相同字段。
 
@@ -81,7 +81,7 @@
 }
 ```
 
-`review_access` 可为 `all`、`admin`、`trusted`（管理员＋白名单／可信用户）。`verification_type` 可为 `math`、`button`；失败操作可为 `kick`、`ban`、`mute`。`language` 支持 `zh_CN`、`en_US`。所有时间戳存储和 API 展示均为 UTC；验证／禁言期限使用秒。
+`review_access` 可为 `all`、`admin`、`trusted`（管理员＋白名单／可信用户）。`verification_type` 可为 `math`、`button`、`channel`；失败操作可为 `kick`、`ban`、`mute`。`language` 支持 `zh_CN`、`en_US`。所有时间戳存储和 API 展示均为 UTC；验证／禁言期限使用秒。
 
 规则名称：`url`、`telegram_link`、`contact`、`mention`、`advertising`、`gambling`、`porn`、`crypto`、`caps`、`emoji`、`many_links`。未覆盖项使用程序默认评分。
 

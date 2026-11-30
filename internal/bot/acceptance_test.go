@@ -74,6 +74,8 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 	failNextWelcome := false
 	failVerificationNotice := ""
 	roles := map[int64]string{42: "administrator", 77: "member"}
+	const verificationChannel = -200123
+	channelStatus := "left"
 	profileBios := map[int64]string{}
 	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]any
@@ -113,6 +115,12 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 			}
 			id := int64(in["user_id"].(float64))
 			role := roles[id]
+			if in["chat_id"] == float64(verificationChannel) {
+				role = channelStatus
+				if id == 900 {
+					role = "administrator"
+				}
+			}
 			if role == "" {
 				role = "member"
 			}
@@ -122,6 +130,9 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 		case "getChat":
 			result = map[string]any{"id": in["chat_id"], "title": "Acceptance A", "type": "supergroup", "permissions": map[string]any{"can_send_messages": true}}
 			if id, ok := in["chat_id"].(float64); ok {
+				if int64(id) == verificationChannel {
+					result = map[string]any{"id": id, "type": "channel"}
+				}
 				if bio, exists := profileBios[int64(id)]; exists {
 					result = map[string]any{"id": int64(id), "type": "private", "bio": bio}
 				}
@@ -399,6 +410,54 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 		saved, _ := db.Verification(ctx, v.Token)
 		if saved.Status != "verified" {
 			t.Fatal(saved.Status)
+		}
+	})
+	t.Run("channel membership alone completes verification", func(t *testing.T) {
+		const uid = 758921
+		settings := domain.DefaultSettings()
+		settings.VerificationType = "channel"
+		settings.VerificationChannelID = verificationChannel
+		settings.VerificationChannelURL = "https://t.me/example"
+		if e := db.SaveSettings(ctx, other.ID, 42, settings); e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() {
+			if e := db.SaveSettings(ctx, other.ID, 42, domain.DefaultSettings()); e != nil {
+				t.Error(e)
+			}
+		})
+		user := domain.User{ID: uid}
+		private := domain.Message{Chat: domain.Chat{ID: uid, Type: "private"}, From: &user}
+		if e := svc.Join(ctx, other, user); e != nil {
+			t.Fatal(e)
+		}
+		v, e := db.ActiveVerification(ctx, other.ID, uid)
+		if e != nil || v.Type != "channel" {
+			t.Fatal(v, e)
+		}
+		if e = svc.StartVerification(ctx, private, v.Token); e != nil {
+			t.Fatal(e)
+		}
+		buttons := fmt.Sprint(lastSend()["reply_markup"])
+		data := "v:" + v.Token + ":joined"
+		if !strings.Contains(buttons, data) || !strings.Contains(buttons, settings.VerificationChannelURL) {
+			t.Fatal("missing channel verification controls", buttons)
+		}
+		for _, status := range []string{"left", "member"} {
+			mu.Lock()
+			channelStatus = status
+			mu.Unlock()
+			if e = svc.Callback(ctx, domain.Callback{ID: status, Message: &private, From: user, Data: data}); e != nil {
+				t.Fatal(e)
+			}
+			want := "pending"
+			if status == "member" {
+				want = "verified"
+			}
+			saved, e := db.Verification(ctx, v.Token)
+			if e != nil || saved.Status != want || saved.Attempts != 0 {
+				t.Fatal(status, saved, e)
+			}
 		}
 	})
 	t.Run("keyword buttons and matching", func(t *testing.T) {

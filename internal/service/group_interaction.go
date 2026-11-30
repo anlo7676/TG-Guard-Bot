@@ -365,7 +365,7 @@ func displayValue(v any) string {
 		}
 		return "已关闭"
 	case string:
-		labels := map[string]string{"math": "数学题", "button": "按钮验证", "kick": "踢出可重入", "ban": "封禁", "mute": "保持禁言", "all": "所有成员", "admin": "仅管理员", "trusted": "管理员及可信成员", "zh_CN": "简体中文", "en_US": "英语"}
+		labels := map[string]string{"math": "数学题", "button": "按钮验证", "channel": "加入频道", "kick": "踢出可重入", "ban": "封禁", "mute": "保持禁言", "all": "所有成员", "admin": "仅管理员", "trusted": "管理员及可信成员", "zh_CN": "简体中文", "en_US": "英语"}
 		if label, ok := labels[x]; ok {
 			return label
 		}
