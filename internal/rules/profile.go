@@ -49,16 +49,23 @@ func ProfileDomain(bio string, domains []string) string {
 // AvatarHash matches exact decoded pixels, not similar faces, logos or colours.
 // Re-encoding that changes pixels intentionally does not produce a match.
 func AvatarHash(data []byte) (string, error) {
+	hash, _, err := AvatarFingerprint(data)
+	return hash, err
+}
+
+// AvatarFingerprint retains the exact hash and adds a versioned spatial colour
+// signature for conservative same-image matching after resizing/recompression.
+func AvatarFingerprint(data []byte) (string, []byte, error) {
 	if len(data) == 0 || len(data) > 2<<20 {
-		return "", errors.New("avatar size unsupported")
+		return "", nil, errors.New("avatar size unsupported")
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 2048 || cfg.Height > 2048 {
-		return "", errors.New("avatar dimensions unsupported")
+		return "", nil, errors.New("avatar dimensions unsupported")
 	}
 	im, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return "", errors.New("avatar decoding failed")
+		return "", nil, errors.New("avatar decoding failed")
 	}
 	h := sha256.New()
 	h.Write([]byte("rgba-avatar-v1"))
@@ -72,5 +79,5 @@ func AvatarHash(data []byte) (string, error) {
 		}
 		h.Write(row)
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), avatarSignature(im), nil
 }

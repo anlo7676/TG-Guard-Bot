@@ -19,6 +19,7 @@ type profileData struct {
 	BioAvailable    bool
 	AvatarHash      string
 	AvatarAvailable bool
+	AvatarSignature []byte
 }
 
 type ProfileResult struct {
@@ -39,7 +40,7 @@ type ProfileResult struct {
 
 func (s *Service) inspectProfile(ctx context.Context, chat, user int64, settings domain.Settings, fresh, learn bool) (ProfileResult, error) {
 	r := ProfileResult{UserID: user}
-	key := fmt.Sprintf("profile:v1:%d:%t", user, settings.ProfileAvatarMatch)
+	key := fmt.Sprintf("profile:v2:%d:%t", user, settings.ProfileAvatarMatch)
 	var data profileData
 	if fresh || s.State.Get(ctx, key, &data) != nil {
 		allowed, err := s.State.Limit(ctx, "profile:rate", 4, time.Second)
@@ -54,7 +55,7 @@ func (s *Service) inspectProfile(ctx context.Context, chat, user int64, settings
 		cancel()
 		data = profileData{Bio: p.Bio, BioAvailable: p.BioAvailable, AvatarAvailable: p.PhotoAvailable}
 		if len(p.Photo) > 0 {
-			data.AvatarHash, err = rules.AvatarHash(p.Photo)
+			data.AvatarHash, data.AvatarSignature, err = rules.AvatarFingerprint(p.Photo)
 			if err != nil {
 				data.AvatarAvailable = false
 			}
@@ -79,7 +80,7 @@ func (s *Service) inspectProfile(ctx context.Context, chat, user int64, settings
 			if protected {
 				return r, nil
 			}
-			if err := s.Store.LearnProfileAvatar(ctx, chat, user, data.AvatarHash, r.Domain); err != nil {
+			if err := s.Store.LearnProfileAvatar(ctx, chat, user, data.AvatarHash, r.Domain, data.AvatarSignature); err != nil {
 				return r, err
 			}
 			r.Learned = true
@@ -92,6 +93,25 @@ func (s *Service) inspectProfile(ctx context.Context, chat, user int64, settings
 		// Removing a domain also deactivates samples learned from that domain.
 		if d != "" && slices.Contains(settings.ProfileBlockedDomains, d) {
 			r.Matched, r.Domain, r.Reason = true, d, "profile_avatar:"+data.AvatarHash
+		} else if len(data.AvatarSignature) > 0 {
+			// Only confirmed domain/contact samples are compared. Similarity hits
+			// never train another sample, preventing gradual template drift.
+			for after := ""; ; {
+				samples, err := s.Store.ProfileAvatarSamples(ctx, chat, after)
+				if err != nil {
+					return r, err
+				}
+				for _, sample := range samples {
+					if slices.Contains(settings.ProfileBlockedDomains, sample.Domain) && rules.SimilarAvatar(data.AvatarSignature, sample.Signature) {
+						r.Matched, r.Domain, r.Reason = true, sample.Domain, "profile_avatar_similar:"+sample.Hash
+						return r, nil
+					}
+				}
+				if len(samples) < 100 {
+					break
+				}
+				after = samples[len(samples)-1].Hash
+			}
 		}
 	}
 	return r, nil

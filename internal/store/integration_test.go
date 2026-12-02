@@ -83,10 +83,13 @@ func TestMySQLIntegration(t *testing.T) {
 	})
 	t.Run("settings and lists isolated", func(t *testing.T) {
 		hash := strings.Repeat("a", 64)
-		if err := s.LearnProfileAvatar(ctx, -100, 42, hash, "heiying.co"); err != nil {
+		if err := s.LearnProfileAvatar(ctx, -100, 42, hash, "heiying.co", nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.LearnProfileAvatar(ctx, -100, 43, hash, "heiying.co"); err != nil {
+		if err := s.LearnProfileAvatar(ctx, -100, 43, hash, "heiying.co", []byte{0, 255, 128, 1}); err != nil {
+			t.Fatal("backfill legacy signature", err)
+		}
+		if err := s.LearnProfileAvatar(ctx, -100, 43, hash, "heiying.co", nil); err != nil {
 			t.Fatal("sample insertion must be idempotent", err)
 		}
 		if d, err := s.ProfileAvatarDomain(ctx, -100, hash); err != nil || d != "heiying.co" {
@@ -94,6 +97,13 @@ func TestMySQLIntegration(t *testing.T) {
 		}
 		if d, err := s.ProfileAvatarDomain(ctx, -200, hash); err != nil || d != "" {
 			t.Fatal("sample leaked across groups", d, err)
+		}
+		samples, err := s.ProfileAvatarSamples(ctx, -100, "")
+		if err != nil || len(samples) != 1 || !reflect.DeepEqual(samples[0].Signature, []byte{0, 255, 128, 1}) {
+			t.Fatal("signature round trip", samples, err)
+		}
+		if rows, err := s.ProfileAvatarSamples(ctx, -200, ""); err != nil || len(rows) != 0 {
+			t.Fatal("signature group isolation", rows, err)
 		}
 		settings := domain.DefaultSettings()
 		settings.AIEnabled = true

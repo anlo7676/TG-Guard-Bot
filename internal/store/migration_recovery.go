@@ -32,6 +32,8 @@ func executeMigration(ctx context.Context, c *sql.Conn, file, stmt string) error
 		specs = []columnSpec{{"group_members", "welcomed_at", "DATETIME(6) NULL", "datetime(6)", "YES", sql.NullString{}}}
 	case "006_verification_notices.sql":
 		specs = []columnSpec{{"verification_sessions", "notice_done", "BOOLEAN NOT NULL DEFAULT FALSE", "tinyint(1)", "NO", sql.NullString{String: "0", Valid: true}}}
+	case "014_avatar_signature.sql":
+		specs = []columnSpec{{"profile_avatar_samples", "visual_signature", "VARCHAR(4200) CHARACTER SET ascii COLLATE ascii_bin NULL", "varchar(4200)", "YES", sql.NullString{}}}
 	default:
 		_, err := c.ExecContext(ctx, stmt)
 		return err

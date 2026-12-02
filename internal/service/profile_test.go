@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,59 @@ import (
 	"tgguard/internal/store"
 	"tgguard/internal/telegram"
 )
+
+func TestProfileSimilarAvatarUsesConfirmedGroupSamplesWithoutLearning(t *testing.T) {
+	ref := make([]byte, 3077)
+	ref[0] = 1
+	binary.BigEndian.PutUint16(ref[1:3], 128)
+	binary.BigEndian.PutUint16(ref[3:5], 128)
+	for i := 5; i < len(ref); i++ {
+		ref[i] = byte(30 + ((i-5)/3%2)*180)
+	}
+	candidate := append([]byte(nil), ref...)
+	candidate[10]++
+	for _, tc := range []struct {
+		name, sampleDomain string
+		chat               int64
+		want               bool
+	}{
+		{"same image", "heiying.co", -100, true},
+		{"disabled domain", "removed.example", -100, false},
+		{"other group", "", -200, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			r := miniredis.RunT(t)
+			cache := state.New(r.Addr(), "")
+			defer cache.R.Close()
+			hash, referenceHash := strings.Repeat("a", 64), strings.Repeat("b", 64)
+			if err := cache.Put(context.Background(), "profile:v2:42:true", profileData{BioAvailable: true, AvatarAvailable: true, AvatarHash: hash, AvatarSignature: candidate}, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			mock.ExpectQuery("SELECT matched_domain FROM profile_avatar_samples").WithArgs(tc.chat, hash).WillReturnRows(sqlmock.NewRows([]string{"matched_domain"}))
+			rows := sqlmock.NewRows([]string{"avatar_hash", "matched_domain", "visual_signature"})
+			if tc.sampleDomain != "" {
+				rows.AddRow(referenceHash, tc.sampleDomain, base64.RawStdEncoding.EncodeToString(ref))
+			}
+			mock.ExpectQuery("SELECT avatar_hash,matched_domain,visual_signature FROM profile_avatar_samples").WithArgs(tc.chat, "").WillReturnRows(rows)
+			s := &Service{State: cache, Store: &store.Store{DB: db}}
+			v, err := s.inspectProfile(context.Background(), tc.chat, 42, domain.Settings{ProfileBlockedDomains: []string{"heiying.co"}, ProfileAvatarMatch: true}, false, true)
+			if err != nil || v.Matched != tc.want || v.Learned {
+				t.Fatal(v, err)
+			}
+			if tc.want && (v.Reason != "profile_avatar_similar:"+referenceHash || v.AvatarHash != hash) {
+				t.Fatal("lost evidence", v)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestProfileAvatarIsolationAndDomainRemoval(t *testing.T) {
 	for _, tc := range []struct {
@@ -35,7 +90,7 @@ func TestProfileAvatarIsolationAndDomainRemoval(t *testing.T) {
 			cache := state.New(r.Addr(), "")
 			defer cache.R.Close()
 			hash := strings.Repeat("a", 64)
-			if err := cache.Put(context.Background(), "profile:v1:42:true", profileData{BioAvailable: true, AvatarAvailable: true, AvatarHash: hash}, time.Minute); err != nil {
+			if err := cache.Put(context.Background(), "profile:v2:42:true", profileData{BioAvailable: true, AvatarAvailable: true, AvatarHash: hash}, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 			rows := sqlmock.NewRows([]string{"matched_domain"})
@@ -64,7 +119,7 @@ func TestProfilePreviewNeverLearns(t *testing.T) {
 	r := miniredis.RunT(t)
 	cache := state.New(r.Addr(), "")
 	defer cache.R.Close()
-	if err := cache.Put(context.Background(), "profile:v1:42:true", profileData{Bio: "黑鹰 heiying.co", BioAvailable: true, AvatarAvailable: true, AvatarHash: strings.Repeat("a", 64)}, time.Minute); err != nil {
+	if err := cache.Put(context.Background(), "profile:v2:42:true", profileData{Bio: "黑鹰 heiying.co", BioAvailable: true, AvatarAvailable: true, AvatarHash: strings.Repeat("a", 64)}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	s := &Service{State: cache, Store: &store.Store{DB: db}}
