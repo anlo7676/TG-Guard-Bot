@@ -211,6 +211,9 @@ func (s *Service) Command(ctx context.Context, update int64, m domain.Message, c
 		if m.Reply != nil && m.Reply.From != nil && m.Reply.SenderChat == nil {
 			target = m.Reply.From.ID
 			message = m.Reply.ID
+			if command == "ban" && m.Reply.Date > 0 && m.Reply.Date <= time.Now().Add(-48*time.Hour).Unix() {
+				message = 0 // An expired reply must not block cleanup of newer messages.
+			}
 		}
 		duration := settings.MuteSeconds
 		if target == 0 {
@@ -244,14 +247,36 @@ func (s *Service) Command(ctx context.Context, update int64, m domain.Message, c
 		if protected && command != "unmute" && command != "unban" {
 			return s.Say(ctx, m.Chat.ID, lang, "denied")
 		}
-		if e = s.Punish(ctx, store.Log{EventKey: eventKey(update, "command"), ChatID: m.Chat.ID, UserID: target, MessageID: message, Decision: domain.Decision{Action: command, Duration: duration, Reason: "administrator_command"}, Source: "manual"}, m.From.ID); e != nil {
+		key := eventKey(update, "command")
+		e = s.Punish(ctx, store.Log{EventKey: key, ChatID: m.Chat.ID, UserID: target, MessageID: message, Decision: domain.Decision{Action: command, Duration: duration, Reason: "administrator_command"}, Source: "manual"}, m.From.ID)
+		if command == "ban" {
+			outcome, err := s.Store.BanOutcome(ctx, key)
+			if err != nil {
+				if e != nil {
+					return e
+				}
+				return err
+			}
+			if outcome.Status == "pending" && outcome.Acted {
+				// The durable punishment worker will retry cleanup independently.
+				return s.text(ctx, m.Chat.ID, "已封禁，消息清理尚未完成，系统将自动重试。")
+			}
+			if e != nil {
+				return e
+			}
+			if outcome.Status != "done" || !outcome.Acted {
+				return s.text(ctx, m.Chat.ID, "本次封禁未完成，请查看处罚记录。")
+			}
+			if !outcome.Deleted {
+				return s.text(ctx, m.Chat.ID, "已封禁并请求 Telegram 清理历史消息。近 48 小时没有可补删的已记录发言。")
+			}
+			return s.text(ctx, m.Chat.ID, "已封禁并请求 Telegram 清理历史消息。近 48 小时已记录发言的补删请求已成功。")
+		}
+		if e != nil {
 			return e
 		}
 	default:
 		return s.Say(ctx, m.Chat.ID, lang, "unknown_command")
-	}
-	if command == "ban" {
-		return s.text(ctx, m.Chat.ID, "封禁操作已完成，同时清理该用户在本群的全部发言")
 	}
 	return s.Say(ctx, m.Chat.ID, lang, "done")
 }

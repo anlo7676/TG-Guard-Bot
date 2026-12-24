@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -308,14 +309,11 @@ func (s *Service) punishLocked(ctx context.Context, l store.Log, actor int64) (e
 			return e
 		}
 	}
-	// Ban first, then explicitly delete the known target. Telegram's history
-	// revocation request alone is not an acknowledgement for this message.
-	if d.Action == "ban" && l.MessageID > 0 && !p.Deleted {
-		stage = "action"
-		if e = s.executor().Delete(ctx, l.ChatID, l.MessageID); e != nil {
-			return e
-		}
-		if e = s.Store.PunishmentStep(ctx, l.EventKey, "deleted"); e != nil {
+	// CompleteTakeover persists acted before cleanup. Retries must never
+	// re-ban the member or expand the scope to a later membership.
+	if d.Action == "ban" && !p.Deleted {
+		stage = "ban cleanup"
+		if e = s.cleanupBan(ctx, l, p.CreatedAt); e != nil {
 			return e
 		}
 	}
@@ -353,6 +351,35 @@ func (s *Service) punishLocked(ctx context.Context, l store.Log, actor int64) (e
 	}
 	s.LogChannel(ctx, l.ChatID, fmt.Sprintf("用户 %d，操作 %s，风险 %d，原因 %s", l.UserID, d.Action, l.Risk.Score, d.Reason))
 	return nil
+}
+
+func (s *Service) cleanupBan(ctx context.Context, l store.Log, before time.Time) error {
+	var ids []int64
+	if l.Source == "manual" {
+		var err error
+		ids, err = s.Store.BanMessageIDs(ctx, l.ChatID, l.UserID, before)
+		if err != nil {
+			return err
+		}
+	}
+	// A replied-to message can predate the bot's inbox. Preserve explicit
+	// target deletion for automatic bans as well.
+	if l.MessageID > 0 && !slices.Contains(ids, l.MessageID) {
+		ids = append(ids, l.MessageID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var err error
+	if len(ids) == 1 {
+		err = s.executor().Delete(ctx, l.ChatID, ids[0])
+	} else {
+		err = s.executor().DeleteMessages(ctx, l.ChatID, ids)
+	}
+	if err != nil {
+		return err
+	}
+	return s.Store.PunishmentStep(ctx, l.EventKey, "deleted")
 }
 
 func (s *Service) Keywords(ctx context.Context, m domain.Message, event string) error {

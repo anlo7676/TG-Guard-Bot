@@ -73,6 +73,7 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 	failAdminLookupOnce := false
 	failNextWelcome := false
 	failVerificationNotice := ""
+	failBanBatch := false
 	roles := map[int64]string{42: "administrator", 77: "member"}
 	const verificationChannel = -200123
 	channelStatus := "left"
@@ -87,6 +88,11 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 			Method string
 			Body   map[string]any
 		}{method, in})
+		if method == "deleteMessages" && failBanBatch {
+			failBanBatch = false
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 500, "description": "temporary cleanup failure"})
+			return
+		}
 		if (failVerificationNotice == "delete" && method == "deleteMessage") || (failVerificationNotice == "private" && method == "sendMessage" && strings.HasPrefix(fmt.Sprint(in["text"]), "验证成功")) {
 			failVerificationNotice = ""
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 500, "description": "temporary verification notice failure"})
@@ -234,6 +240,82 @@ func TestAcceptanceCoreWorkflows(t *testing.T) {
 		}
 		if count("deleteMessage") != deletes+2 {
 			t.Fatal("completed cleanup repeated")
+		}
+	})
+
+	t.Run("manual ban cleans only recent same-author messages and resumes after failure", func(t *testing.T) {
+		const uid = int64(8407520)
+		now := time.Now().Unix()
+		old := domain.Message{ID: 22687, Chat: chat, From: &domain.User{ID: uid}, Date: now - 30}
+		next := old
+		next.ID, next.Date = 22688, now-20
+		otherUser, otherGroup, expired, channel, join := next, next, next, next, next
+		otherUser.ID, otherUser.From, otherUser.Reply = 22689, &domain.User{ID: 888}, &old
+		otherGroup.ID, otherGroup.Chat = 22690, other
+		expired.ID, expired.Date = 22691, now-49*3600
+		channel.ID, channel.SenderChat = 22692, &other
+		join.ID, join.NewMembers = 22693, []domain.User{{ID: 111}}
+		events := []domain.Update{{Message: &old}, {Message: &next}, {Edited: &next}, {Message: &otherUser}, {Message: &otherGroup}, {Edited: &expired}, {Message: &channel}, {Message: &join}}
+		defer db.DB.ExecContext(ctx, "DELETE FROM update_inbox WHERE update_id BETWEEN 880000 AND 880009")
+		for i, u := range events {
+			u.ID = 880000 + int64(i)
+			if err := db.Enqueue(ctx, u); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := domain.Message{Chat: chat, From: &domain.User{ID: 42}, Reply: &old}
+		bans, batches := count("banChatMember"), count("deleteMessages")
+		mu.Lock()
+		failBanBatch = true
+		mu.Unlock()
+		if err := svc.Command(ctx, 880010, cmd, "ban", ""); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(fmt.Sprint(lastSend()["text"]), "重试") {
+			t.Fatal("cleanup reported success prematurely")
+		}
+		p, err := db.BanOutcome(ctx, "command:880010")
+		if err != nil || !p.Acted || p.Deleted || p.Status != "pending" {
+			t.Fatal(p, err)
+		}
+		later := next
+		later.ID = 22694
+		if err := db.Enqueue(ctx, domain.Update{ID: 880008, Message: &later}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.DB.ExecContext(ctx, "UPDATE punishment_workflows SET next_attempt_at=UTC_TIMESTAMP(6) WHERE event_key='command:880010'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.SweepTakeovers(ctx); err != nil {
+			t.Fatal(err)
+		}
+		p, err = db.BanOutcome(ctx, "command:880010")
+		if err != nil || !p.Acted || !p.Deleted || p.Status != "done" {
+			t.Fatal(p, err)
+		}
+		if count("banChatMember") != bans+1 || count("deleteMessages") != batches+2 {
+			t.Fatal("wrong retry scope")
+		}
+		cmd.Reply = nil
+		if err := svc.Command(ctx, 880011, cmd, "ban", "888"); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(fmt.Sprint(lastSend()["text"]), "补删请求已成功") {
+			t.Fatal("missing numeric ban cleanup result")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		numericDeleted := false
+		for _, c := range calls {
+			if c.Method == "deleteMessage" && c.Body["chat_id"] == float64(chat.ID) && c.Body["message_id"] == float64(22689) {
+				numericDeleted = true
+			}
+			if c.Method == "deleteMessages" && (c.Body["chat_id"] != float64(chat.ID) || fmt.Sprint(c.Body["message_ids"]) != "[22688 22687]") {
+				t.Fatal("unsafe deletion", c.Body)
+			}
+		}
+		if !numericDeleted {
+			t.Fatal("numeric ban did not clean the author's message")
 		}
 	})
 

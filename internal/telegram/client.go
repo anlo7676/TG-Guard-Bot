@@ -162,6 +162,20 @@ func (c *Client) Send(ctx context.Context, chat int64, text string, markup any, 
 	e := c.Call(ctx, "sendMessage", in, &m)
 	return m.ID, e
 }
+
+// Telegram skips missing IDs in deleteMessages, so replay after a partial
+// failure is safe. Each request accepts at most 100 message IDs.
+func (c *Client) DeleteMessages(ctx context.Context, chat int64, ids []int64) error {
+	for len(ids) > 0 {
+		n := min(len(ids), 100)
+		if err := c.Call(ctx, "deleteMessages", map[string]any{"chat_id": chat, "message_ids": ids[:n]}, nil); err != nil {
+			return err
+		}
+		ids = ids[n:]
+	}
+	return nil
+}
+
 func (c *Client) Delete(ctx context.Context, chat, message int64) error {
 	e := c.Call(ctx, "deleteMessage", map[string]any{"chat_id": chat, "message_id": message}, nil)
 	var te *APIError

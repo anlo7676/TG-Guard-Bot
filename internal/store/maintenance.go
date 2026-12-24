@@ -77,6 +77,7 @@ func ensureMaintenanceIndexes(ctx context.Context, c *sql.Conn) error {
 		{"punishments", "idx_punishments_created", "created_at"},
 		{"ai_usage_logs", "idx_ai_created", "created_at"},
 		{"update_inbox", "idx_inbox_retention_v2", "retention_done,status,created_at"},
+		{"update_inbox", "idx_inbox_chat_time", "partition_id,created_at"},
 		{"moderation_logs", "idx_moderation_retention", "retention_done,created_at"},
 		{"verification_sessions", "idx_verification_notice_due", "notice_done,status,next_attempt_at"},
 		{"welcome_cleanup", "idx_welcome_error", "done,last_error"},

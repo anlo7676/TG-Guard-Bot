@@ -11,6 +11,7 @@ import (
 type MemberExecutor interface {
 	Member(context.Context, int64, int64) (domain.Member, error)
 	Delete(context.Context, int64, int64) error
+	DeleteMessages(context.Context, int64, []int64) error
 	Restrict(context.Context, int64, int64, int) error
 	Restore(context.Context, int64, int64) error
 	Ban(context.Context, int64, int64) error

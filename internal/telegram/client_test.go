@@ -7,12 +7,54 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
 	"tgguard/internal/state"
 )
+
+func TestDeleteMessagesBatchesAndPropagatesFailure(t *testing.T) {
+	var mu sync.Mutex
+	var received []int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Chat int64   `json:"chat_id"`
+			IDs  []int64 `json:"message_ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Chat != -100 || r.URL.Path != "/deleteMessages" || len(body.IDs) < 1 || len(body.IDs) > 100 {
+			t.Errorf("invalid batch: %+v %v", body, err)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		received = append(received, body.IDs...)
+		if len(received) == 201 {
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 500, "description": "temporary failure"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": true})
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client()}
+	ids := make([]int64, 201)
+	for i := range ids {
+		ids[i] = int64(i + 1)
+	}
+	if err := c.DeleteMessages(context.Background(), -100, ids); err == nil {
+		t.Fatal("failure ignored")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != len(ids) {
+		t.Fatal("missing IDs", len(received))
+	}
+	for i, id := range received {
+		if id != ids[i] {
+			t.Fatal("wrong ID", id)
+		}
+	}
+}
 
 func TestPollRedisFailureIdentifiesDependency(t *testing.T) {
 	m := miniredis.RunT(t)
